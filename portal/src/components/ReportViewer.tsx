@@ -348,6 +348,35 @@ export default function ReportViewer({
     setPageNum(Math.min(Math.max(1, n), numPages || 1));
   }
 
+  // The stage shows one page at a time, so the wheel alone used to stop at the bottom of page 1. Scrolling on
+  // past the bottom of a page now opens the next one at its top; scrolling up past the top opens the previous
+  // one at its bottom. Native listener (not React's onWheel, which is passive) so the turn can cancel the
+  // browser's own scroll -- otherwise the rest of that wheel step would land the new page part-way down.
+  const stageRef = useRef<HTMLDivElement>(null);
+  const lastWheelTurnRef = useRef(0);
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || numPages < 2) return;
+    function onWheel(e: WheelEvent) {
+      // Ctrl/⌘+wheel is the browser's zoom; a sideways swipe isn't a page turn.
+      if (e.ctrlKey || e.metaKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || !stage) return;
+      const atBottom = stage.scrollTop + stage.clientHeight >= stage.scrollHeight - 2;
+      const atTop = stage.scrollTop <= 0;
+      const next = e.deltaY > 0 && atBottom && pageNum < numPages;
+      const prev = e.deltaY < 0 && atTop && pageNum > 1;
+      if (!next && !prev) return;
+      e.preventDefault();
+      // One turn per gesture: a trackpad's momentum keeps firing wheel events at the edge for a while.
+      if (e.timeStamp - lastWheelTurnRef.current < 450) return;
+      lastWheelTurnRef.current = e.timeStamp;
+      setPageNum(next ? pageNum + 1 : pageNum - 1);
+      // Every page of a report has the same size, so the stage's scroll range doesn't change with the turn.
+      stage.scrollTop = next ? 0 : stage.scrollHeight;
+    }
+    stage.addEventListener("wheel", onWheel, { passive: false });
+    return () => stage.removeEventListener("wheel", onWheel);
+  }, [pageNum, numPages]);
+
   function submitPageInput() {
     const n = parseInt(pageInput, 10);
     if (!Number.isNaN(n)) goToPage(n);
@@ -616,7 +645,7 @@ export default function ReportViewer({
 
       {!hideToolbar && exportError && <p className="alert alert-error report-viewer-export-error">{exportError}</p>}
 
-      <div className={`report-viewer-stage${alwaysScrollbars ? " scrollbars-always" : ""}`} aria-busy={loading}>
+      <div ref={stageRef} className={`report-viewer-stage${alwaysScrollbars ? " scrollbars-always" : ""}`} aria-busy={loading}>
         {/* Stays mounted while a re-run loads (dimmed, see .is-stale) so the
             previous page isn't yanked out from under the reader. */}
         {hasDoc && <canvas ref={canvasRef} className={`report-viewer-canvas${loading ? " is-stale" : ""}`} />}
